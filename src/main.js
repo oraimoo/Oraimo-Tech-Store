@@ -1,4 +1,3 @@
-
 import { supabase, isSupabaseConfigured } from './supabase.js';
 import './style.css';
 
