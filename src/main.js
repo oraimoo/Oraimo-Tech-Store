@@ -1,3 +1,4 @@
+
 import { supabase, isSupabaseConfigured } from './supabase.js';
 import './style.css';
 
@@ -110,6 +111,8 @@ async function refreshSession() {
   if(session) {
     const {data} = await supabase.from('profiles').select('*').eq('id',session.user.id).maybeSingle();
     state.profile=data;
+  } else {
+    state.profile=null;
   }
   render();
 }
@@ -146,18 +149,43 @@ document.addEventListener('click', async e=>{
 });
 
 document.addEventListener('input', e=>{if(e.target.id==='search'){state.search=e.target.value;const pos=e.target.selectionStart;render();const input=document.querySelector('#search');input.focus();input.setSelectionRange(pos,pos);}});
+
 document.addEventListener('submit', async e=>{
   e.preventDefault();
+
   if(e.target.id==='auth-form') {
-    const f=new FormData(e.target), email=f.get('email'), password=f.get('password'), full_name=f.get('full_name');
-    const mode=document.activeElement?.value || 'signin';
+    const f=new FormData(e.target);
+    const email=f.get('email');
+    const password=f.get('password');
+    const full_name=f.get('full_name');
+    const mode=e.submitter?.value || 'signin';
+
+    if(mode==='signup' && !String(full_name || '').trim()) {
+      return toast('Please enter your full name.');
+    }
+
     const result=mode==='signup'
-      ? await supabase.auth.signUp({email,password,options:{data:{full_name}}})
+      ? await supabase.auth.signUp({
+          email,
+          password,
+          options:{
+            data:{full_name},
+            emailRedirectTo:'https://oraimo-tech-store.netlify.app'
+          }
+        })
       : await supabase.auth.signInWithPassword({email,password});
+
     if(result.error) return toast(result.error.message);
-    if(mode==='signup' && !result.data.session) toast('Account created. Check your email to confirm, then sign in.');
-    else {await refreshSession();navigate('shop');toast('You are signed in.');}
+
+    if(mode==='signup' && !result.data.session) {
+      toast('Account created. Check your email to confirm your account.');
+    } else {
+      await refreshSession();
+      navigate('shop');
+      toast('You are signed in.');
+    }
   }
+
   if(e.target.id==='product-form') {
     const f=new FormData(e.target);
     const name=f.get('name');
@@ -175,6 +203,7 @@ function checkoutView() {
 
 const originalRender=render;
 render=function(){originalRender(); if(state.view==='checkout'){document.querySelector('main').innerHTML=checkoutView();}};
+
 document.addEventListener('submit', async e=>{
   if(e.target.id!=='checkout-form') return;
   e.preventDefault();
