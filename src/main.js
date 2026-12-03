@@ -32,6 +32,40 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({
 
 const placeholder = `<div class="product-placeholder"><span>O</span><small>ORAIMO</small></div>`;
 
+function productImages(product) {
+  let images = product?.image_urls;
+
+  if (typeof images === 'string') {
+    try {
+      images = JSON.parse(images);
+    } catch {
+      images = [];
+    }
+  }
+
+  if (!Array.isArray(images)) images = [];
+
+  const valid = images
+    .filter(url => typeof url === 'string')
+    .map(url => url.trim())
+    .filter(url => /^https?:\/\//i.test(url));
+
+  if (product?.image_url && /^https?:\/\//i.test(product.image_url)) {
+    valid.unshift(product.image_url.trim());
+  }
+
+  return [...new Set(valid)];
+}
+
+function parseImageLinks(value) {
+  return [...new Set(
+    String(value || '')
+      .split(/[\n,]+/)
+      .map(url => url.trim())
+      .filter(url => /^https?:\/\//i.test(url))
+  )];
+}
+
 function render() {
   const app = document.querySelector('#app');
   const count = state.cart.reduce((n, item) => n + item.quantity, 0);
@@ -168,14 +202,34 @@ function shopView() {
 }
 
 function productCard(p) {
+  const images = productImages(p);
+  const mainImage = images[0];
+
   return `
     <article class="product-card">
       <div class="product-image">
-        ${p.image_url
-          ? `<img src="${esc(p.image_url)}" alt="${esc(p.name)}" loading="lazy">`
+        ${mainImage
+          ? `<img data-gallery-main="${esc(p.id)}" src="${esc(mainImage)}" alt="${esc(p.name)}" loading="lazy" style="width:100%;height:100%;object-fit:contain;">`
           : placeholder}
         <span class="stock-tag">${Number(p.stock) > 0 ? 'IN STOCK' : 'OUT OF STOCK'}</span>
       </div>
+
+      ${images.length > 1 ? `
+        <div class="product-gallery-thumbs" style="display:flex;gap:7px;overflow-x:auto;padding:9px 2px;">
+          ${images.map((url, index) => `
+            <button
+              type="button"
+              data-gallery-thumb="${esc(p.id)}"
+              data-image-url="${esc(url)}"
+              aria-label="View product photo ${index + 1}"
+              style="flex:0 0 52px;width:52px;height:52px;padding:3px;border:1px solid ${index === 0 ? '#f47721' : '#ddd'};border-radius:7px;background:#fff;overflow:hidden;"
+            >
+              <img src="${esc(url)}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:contain;">
+            </button>
+          `).join('')}
+        </div>
+      ` : ''}
+
       <div class="product-info">
         <small>${esc(p.category)}</small>
         <h3>${esc(p.name)}</h3>
@@ -331,7 +385,19 @@ function adminView() {
 
           <label>Price (KES)<input name="price" type="number" min="0" step="1" required></label>
           <label>Stock quantity<input name="stock" type="number" min="0" step="1" required></label>
-          <label>Product image URL<input name="image_url" type="url" placeholder="https://…"></label>
+
+          <label>
+            Product photo links
+            <textarea
+              name="image_urls"
+              rows="6"
+              placeholder="Paste one photo URL per line&#10;https://example.com/photo1.jpg&#10;https://example.com/photo2.jpg"
+            ></textarea>
+            <small style="display:block;margin-top:5px;color:#777;">
+              Paste multiple direct image links, one per line. The first photo becomes the main product image.
+            </small>
+          </label>
+
           <label>Description<textarea name="description" rows="3"></textarea></label>
 
           <button class="primary-button" type="submit">
@@ -564,11 +630,11 @@ async function startEditingProduct(id) {
   form.elements.category.value = data.category || 'Accessories';
   form.elements.price.value = data.price ?? '';
   form.elements.stock.value = data.stock ?? '';
-  form.elements.image_url.value = data.image_url || '';
+  form.elements.image_urls.value = productImages(data).join('\n');
   form.elements.description.value = data.description || '';
 
   form.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  toast('Product loaded. Make your changes and select Update product.');
+  toast('Product loaded. You can now edit its details and photo links.');
 }
 
 function cancelEditing() {
@@ -580,6 +646,21 @@ function cancelEditing() {
 document.addEventListener('click', async e => {
   const t = e.target.closest('button');
   if (!t) return;
+
+  if (t.dataset.galleryThumb) {
+    const main = document.querySelector(
+      `[data-gallery-main="${CSS.escape(t.dataset.galleryThumb)}"]`
+    );
+
+    if (main) main.src = t.dataset.imageUrl;
+
+    document.querySelectorAll(
+      `[data-gallery-thumb="${CSS.escape(t.dataset.galleryThumb)}"]`
+    ).forEach(button => {
+      button.style.borderColor = button === t ? '#f47721' : '#ddd';
+    });
+    return;
+  }
 
   if (t.dataset.action === 'home') navigate('shop');
   if (t.dataset.action === 'browse') {
@@ -716,6 +797,7 @@ document.addEventListener('submit', async e => {
     const form = e.target;
     const f = new FormData(form);
     const name = String(f.get('name') || '').trim();
+    const images = parseImageLinks(f.get('image_urls'));
 
     const payload = {
       name,
@@ -723,13 +805,19 @@ document.addEventListener('submit', async e => {
       category: f.get('category'),
       price: Number(f.get('price')),
       stock: Number(f.get('stock')),
-      image_url: String(f.get('image_url') || '').trim() || null,
+      image_url: images[0] || null,
+      image_urls: images,
       description: String(f.get('description') || '').trim() || null
     };
 
     if (!name || !Number.isFinite(payload.price) || !Number.isFinite(payload.stock)) {
       state.busy = false;
       return toast('Please check the product details.');
+    }
+
+    if (String(f.get('image_urls') || '').trim() && images.length === 0) {
+      state.busy = false;
+      return toast('Please enter valid photo links beginning with https:// or http://.');
     }
 
     let result;
